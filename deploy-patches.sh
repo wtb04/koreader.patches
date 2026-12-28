@@ -21,11 +21,16 @@ REMOTE_PATCH_DIR="${REMOTE_PATCH_DIR:-/mnt/onboard/.adds/koreader/patches}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "Clearing remote patches in ${REMOTE_PATCH_DIR} on ${SSH_USER}@${HOST}:${PORT}..."
-ssh -p "${PORT}" "${SSH_USER}@${HOST}" \
-  "mkdir -p '${REMOTE_PATCH_DIR}' && rm -rf '${REMOTE_PATCH_DIR}'/*"
-
-echo "Uploading local .lua patches from ${SCRIPT_DIR}..."
+echo "Uploading local .lua patches from ${SCRIPT_DIR} to ${SSH_USER}@${HOST}:${PORT}..."
+ssh -p "${PORT}" "${SSH_USER}@${HOST}" "mkdir -p '${REMOTE_PATCH_DIR}'"
 scp -P "${PORT}" "${SCRIPT_DIR}"/*.lua "${SSH_USER}@${HOST}:${REMOTE_PATCH_DIR}/"
 
-echo "Done."
+# Never delete: a patch may exist only on the device.
+remote_patches="$(ssh -p "${PORT}" "${SSH_USER}@${HOST}" "cd '${REMOTE_PATCH_DIR}' && ls")"
+while IFS= read -r name; do
+  if [[ "${name}" == *.lua && ! -e "${SCRIPT_DIR}/${name}" ]]; then
+    echo "Only on the device, left alone: ${name}"
+  fi
+done <<< "${remote_patches}"
+
+echo "Done. Restart KOReader to load the patches."

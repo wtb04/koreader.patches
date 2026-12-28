@@ -1,16 +1,9 @@
---[[
-Author: Wouter ten Brinke
-
-Adds section-aware status bar items to KOReader:
-- section progress
-- section pages left
-- section time to read
-- section title
-
-It also keeps chapter-based footer values aligned with level 1 TOC scope.
-]]
+-- Status bar items for the current section: title, progress, pages left and time to read.
+-- The chapter items follow the first level of the table of contents.
 
 local ReaderFooter = require("apps/reader/modules/readerfooter")
+local TextWidget = require("ui/widget/textwidget")
+local Screen = require("device").screen
 local userpatch = require("userpatch")
 local _ = require("gettext")
 local T = require("ffi/util").template
@@ -19,7 +12,6 @@ local MODE = userpatch.getUpValue(ReaderFooter.set_mode_index, "MODE")
 local footerTextGeneratorMap = userpatch.getUpValue(ReaderFooter.updateFooterTextGenerator, "footerTextGeneratorMap")
 local symbol_prefix = userpatch.getUpValue(ReaderFooter.textOptionTitles, "symbol_prefix")
 
--- Add section_time_to_read symbols if not already present
 if symbol_prefix and not symbol_prefix.letters.section_time_to_read then
 	local C_ = _.pgettext
 	symbol_prefix.letters.section_time_to_read = C_("FooterLetterPrefix", "SC:")
@@ -233,11 +225,65 @@ if footerTextGeneratorMap then
 		return getPrefix(footer, "pages_left", ">") .. " " .. left
 	end
 
-	local function formatTitle(footer, title)
+	local function getTextWidth(footer, text)
+		if text == "" then
+			return 0
+		end
+		local widget = TextWidget:new{
+			text = text,
+			face = footer.footer_text_face,
+			bold = footer.settings.text_font_bold,
+		}
+		local width = widget:getSize().w
+		widget:free()
+		return width
+	end
+
+	-- The room the other items leave for this title, as a percentage of the screen.
+	local function getTitleRoom(footer, item, max_pct)
+		local settings = footer.settings
+		local has_bar = not settings.disable_progress_bar
+		if not settings.all_at_once or not footer.footerTextGenerators
+				or (has_bar and settings.progress_bar_position == "alongside") then
+			return max_pct
+		end
+		local margin = footer.horizontal_margin
+		if has_bar and settings.align == "center" then
+			margin = Screen:scaleBySize(settings.progress_margin_width)
+		end
+
+		local separator = footer:genSeparator()
+		local others, other_title = {}, nil
+		for _, gen in ipairs(footer.footerTextGenerators) do
+			if gen == footerTextGeneratorMap.book_chapter or gen == footerTextGeneratorMap.section_title then
+				if gen ~= footerTextGeneratorMap[item] then
+					other_title = gen == footerTextGeneratorMap.book_chapter
+						and getTitleAtDepth(footer, 1) or getSectionTitle(footer)
+				end
+			elseif gen ~= footerTextGeneratorMap.dynamic_filler then
+				local text = gen(footer)
+				if text and text ~= "" then
+					table.insert(others, text)
+				end
+			end
+		end
+		local screen_width = footer._saved_screen_width
+		local room = screen_width - 2 * margin
+		if #others > 0 then
+			room = room - getTextWidth(footer, separator .. separator .. table.concat(others, separator))
+		end
+		if other_title and other_title ~= "" then
+			room = math.max(room / 2, room - getTextWidth(footer, separator .. other_title))
+		end
+		return math.max(10, math.min(max_pct, math.floor(room / screen_width * 1000) / 10))
+	end
+
+	local function formatTitle(footer, title, item)
 		if not title or title == "" then
 			return ""
 		end
 		local max_pct = math.max((footer.settings and footer.settings.book_chapter_max_width_pct) or 30, 80)
+		max_pct = getTitleRoom(footer, item, max_pct)
 		if footer.getFittedText then
 			return footer:getFittedText(title, max_pct)
 		end
@@ -304,11 +350,11 @@ if footerTextGeneratorMap then
 	end
 
 	footerTextGeneratorMap.book_chapter = function(footer)
-		return formatTitle(footer, getTitleAtDepth(footer, 1))
+		return formatTitle(footer, getTitleAtDepth(footer, 1), "book_chapter")
 	end
 
 	footerTextGeneratorMap.section_title = function(footer)
-		return formatTitle(footer, getSectionTitle(footer))
+		return formatTitle(footer, getSectionTitle(footer), "section_title")
 	end
 end
 
